@@ -69,7 +69,7 @@ export default function HomePage() {
         />
         <Feature
           title="Rolling Hevy routine"
-          body="One routine stays current. Accessories stay put. Pounds and kilograms convert cleanly for the API."
+          body="One combined routine or split workout days stay current. Accessories are optional. Pounds and kilograms convert cleanly for the API."
         />
         <Feature
           title="Webhook auto-advance"

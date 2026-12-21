@@ -1,5 +1,6 @@
-import { routineNotes, routineTitle, toHevyKg, weekNote } from "./engine";
+import { routineNotes, toHevyKg, weekNote } from "./engine";
 import type { Lift, MesocyclePlan, WeekResult, WeightUnit } from "./engine";
+import type { AccessoryPick } from "./routines/grouping";
 
 export interface RoutineSetDraft {
   type: "warmup" | "normal" | "failure" | "dropset";
@@ -26,19 +27,49 @@ export interface RoutineDraft {
   exercises: RoutineExerciseDraft[];
 }
 
+export function accessoryExercise(accessory: AccessoryPick): RoutineExerciseDraft {
+  const sets: RoutineSetDraft[] = [];
+  const count = Math.max(1, accessory.sets || 3);
+  for (let i = 0; i < count; i += 1) {
+    sets.push({
+      type: "normal",
+      weight_kg: null,
+      reps: accessory.reps || 8,
+    });
+  }
+  return {
+    exercise_template_id: accessory.exerciseTemplateId,
+    title: accessory.title,
+    rest_seconds: 90,
+    notes: null,
+    sets,
+  };
+}
+
 export function buildRollingRoutine(options: {
   plan: MesocyclePlan;
   week: WeekResult;
   unit: WeightUnit;
   base?: RoutineDraft | null;
   cycleName?: string;
+  title?: string;
+  liftIds?: string[];
+  accessories?: AccessoryPick[];
 }): RoutineDraft {
   const { plan, week, unit } = options;
   const cycleName = options.cycleName ?? "AutoLoad";
+  const groupLifts = options.liftIds
+    ? plan.lifts.filter((lift) => options.liftIds!.includes(lift.id))
+    : plan.lifts;
   const liftByTemplate = new Map(
-    plan.lifts
+    groupLifts
       .filter((lift) => lift.exerciseTemplateId)
       .map((lift) => [lift.exerciseTemplateId as string, lift]),
+  );
+  const allMainTemplateIds = new Set(
+    plan.lifts
+      .map((lift) => lift.exerciseTemplateId)
+      .filter((id): id is string => Boolean(id)),
   );
 
   const used = new Set<string>();
@@ -47,16 +78,19 @@ export function buildRollingRoutine(options: {
   if (options.base) {
     for (const exercise of options.base.exercises) {
       const lift = liftByTemplate.get(exercise.exercise_template_id);
-      if (!lift) {
-        exercises.push(exercise);
+      if (lift) {
+        used.add(lift.id);
+        exercises.push(periodizedExercise(exercise, lift, week, unit));
         continue;
       }
-      used.add(lift.id);
-      exercises.push(periodizedExercise(exercise, lift, week, unit));
+      if (allMainTemplateIds.has(exercise.exercise_template_id)) {
+        continue;
+      }
+      exercises.push(exercise);
     }
   }
 
-  for (const lift of plan.lifts) {
+  for (const lift of groupLifts) {
     if (used.has(lift.id)) continue;
     exercises.push(
       periodizedExercise(
@@ -74,9 +108,16 @@ export function buildRollingRoutine(options: {
     );
   }
 
+  const present = new Set(exercises.map((exercise) => exercise.exercise_template_id));
+  for (const accessory of options.accessories ?? []) {
+    if (present.has(accessory.exerciseTemplateId)) continue;
+    exercises.push(accessoryExercise(accessory));
+    present.add(accessory.exerciseTemplateId);
+  }
+
   return {
     id: options.base?.id,
-    title: routineTitle(week, cycleName),
+    title: options.title ?? cycleName,
     notes: routineNotes(week),
     folder_id: options.base?.folder_id ?? null,
     exercises,

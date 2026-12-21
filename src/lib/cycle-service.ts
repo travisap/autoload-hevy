@@ -7,8 +7,14 @@ import {
   type StoredUser,
 } from "./db";
 import type { MesocyclePlan } from "./engine";
-import { collectWorkoutSets, suggestNext1RMs, syncRollingRoutine } from "./hevy/sync";
+import {
+  collectWorkoutSets,
+  cycleRoutineIds,
+  suggestNext1RMs,
+  syncRollingRoutine,
+} from "./hevy/sync";
 import type { RoutineDraft } from "./routine";
+import { defaultCombinedLayout, normalizeLayout } from "./routines/grouping";
 
 export async function startCycle(options: {
   user: StoredUser;
@@ -16,17 +22,27 @@ export async function startCycle(options: {
   routineId?: string | null;
   baseRoutine?: RoutineDraft | null;
 }): Promise<StoredCycle> {
+  const layout = normalizeLayout(
+    options.plan.routineLayout ?? defaultCombinedLayout(options.plan.lifts),
+    options.plan.lifts.map((lift) => lift.id),
+    options.plan.lifts,
+  );
+  if (options.routineId && layout.groups[0] && !layout.groups[0].routineId) {
+    layout.groups[0] = { ...layout.groups[0], routineId: options.routineId };
+  }
+
   const cycle: StoredCycle = {
     id: crypto.randomUUID(),
     userId: options.user.id,
     status: "active",
     currentWeek: 1,
-    routineId: options.routineId ?? null,
-    plan: options.plan,
+    routineId: options.routineId ?? layout.groups[0]?.routineId ?? null,
+    plan: { ...options.plan, routineLayout: layout },
     completedWeeks: [],
     lastWorkoutId: null,
     suggested1RMs: null,
     baseRoutine: options.baseRoutine ?? null,
+    completedRoutineIds: [],
   };
   saveCycle(cycle);
   return syncRollingRoutine(options.user, cycle);
@@ -50,7 +66,7 @@ export async function advanceCycle(
 
   if (options?.workoutId) {
     const { sets } = await collectWorkoutSets(user, cycle, options.workoutId);
-    suggested = suggestNext1RMs(cycle, sets);
+    suggested = mergeSuggested1RMs(cycle, sets);
   }
 
   if (cycle.currentWeek >= lastWeek) {
@@ -60,6 +76,7 @@ export async function advanceCycle(
       completedWeeks: completed,
       lastWorkoutId: options?.workoutId ?? cycle.lastWorkoutId,
       suggested1RMs: suggested,
+      completedRoutineIds: [],
     };
     saveCycle(done);
     return done;
@@ -71,9 +88,26 @@ export async function advanceCycle(
     completedWeeks: completed,
     lastWorkoutId: options?.workoutId ?? cycle.lastWorkoutId,
     suggested1RMs: suggested,
+    completedRoutineIds: [],
   };
   saveCycle(next);
   return syncRollingRoutine(user, next);
+}
+
+function mergeSuggested1RMs(
+  cycle: StoredCycle,
+  workoutSets: Array<{ liftId: string; weight: number; reps: number; warmup?: boolean }>,
+): Record<string, number> {
+  const incoming = suggestNext1RMs(cycle, workoutSets);
+  const previous = cycle.suggested1RMs ?? {};
+  const merged: Record<string, number> = { ...previous };
+  for (const lift of cycle.plan.lifts) {
+    const sawLift = workoutSets.some((set) => set.liftId === lift.id);
+    merged[lift.id] = sawLift
+      ? incoming[lift.id]
+      : (previous[lift.id] ?? lift.training1RM);
+  }
+  return merged;
 }
 
 export async function handleWorkoutCreated(hevyUserId: string, workoutId: string) {
@@ -84,9 +118,10 @@ export async function handleWorkoutCreated(hevyUserId: string, workoutId: string
     return { ignored: true, reason: "no-active-cycle" };
   }
 
-  const { workout } = await collectWorkoutSets(user, cycle, workoutId);
+  const { workout, sets } = await collectWorkoutSets(user, cycle, workoutId);
+  const routineIds = cycleRoutineIds(cycle);
   const matchesRoutine =
-    Boolean(cycle.routineId) && workout.routine_id === cycle.routineId;
+    Boolean(workout.routine_id) && routineIds.includes(workout.routine_id as string);
   const matchesLifts = workout.exercises.some((exercise) =>
     cycle.plan.lifts.some(
       (lift) => lift.exerciseTemplateId === exercise.exercise_template_id,
@@ -95,9 +130,28 @@ export async function handleWorkoutCreated(hevyUserId: string, workoutId: string
   if (!matchesRoutine && !matchesLifts) {
     return { ignored: true, reason: "unrelated-workout" };
   }
-  if (cycle.routineId && workout.routine_id && workout.routine_id !== cycle.routineId) {
+  if (workout.routine_id && routineIds.length > 0 && !routineIds.includes(workout.routine_id)) {
     const linked = getCycleByRoutine(user.id, workout.routine_id);
     if (!linked) return { ignored: true, reason: "other-routine" };
+  }
+
+  const multiRoutine = routineIds.length > 1;
+  if (multiRoutine && workout.routine_id && routineIds.includes(workout.routine_id)) {
+    const completedRoutineIds = Array.from(
+      new Set([...(cycle.completedRoutineIds ?? []), workout.routine_id]),
+    );
+    const pending: StoredCycle = {
+      ...cycle,
+      completedRoutineIds,
+      suggested1RMs: mergeSuggested1RMs(cycle, sets),
+    };
+    saveCycle(pending);
+    const allDone = routineIds.every((id) => completedRoutineIds.includes(id));
+    if (!allDone) {
+      return { ignored: false, cycle: pending, waitingForOtherRoutines: true };
+    }
+    const updated = await advanceCycle(user, { workoutId });
+    return { ignored: false, cycle: updated };
   }
 
   const updated = await advanceCycle(user, { workoutId });

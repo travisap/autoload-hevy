@@ -4,6 +4,7 @@ import {
   type StoredUser,
 } from "../db";
 import { refreshAccessToken } from "./oauth";
+import { collectAllPages } from "./paginate";
 
 const API_BASE = "https://api.hevyapp.com";
 const refreshLocks = new Map<string, Promise<StoredUser>>();
@@ -113,20 +114,15 @@ async function paginate<T>(
   key: string,
   pageSize: number,
 ): Promise<T[]> {
-  const items: T[] = [];
-  let page = 1;
-  let pageCount = 1;
-  while (page <= pageCount && page <= 20) {
-    const data = await hevyFetch<Record<string, unknown>>(
-      user,
-      `${path}?page=${page}&pageSize=${pageSize}`,
-    );
-    pageCount = Number(data.page_count ?? 1);
-    const chunk = (data[key] as T[]) ?? [];
-    items.push(...chunk);
-    page += 1;
-  }
-  return items;
+  return collectAllPages<T>(
+    async (page, size) =>
+      hevyFetch<Record<string, unknown>>(
+        user,
+        `${path}?page=${page}&pageSize=${size}`,
+      ),
+    key,
+    pageSize,
+  );
 }
 
 export async function getUserInfo(user: StoredUser) {
@@ -176,12 +172,23 @@ export async function updateRoutine(
 }
 
 export async function listTemplates(user: StoredUser): Promise<HevyTemplate[]> {
-  return paginate<HevyTemplate>(
-    user,
-    "/v1/exercise_templates",
-    "exercise_templates",
-    100,
-  );
+  try {
+    return await paginate<HevyTemplate>(
+      user,
+      "/v1/exercise_templates",
+      "exercise_templates",
+      100,
+    );
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "";
+    if (!message.includes("400")) throw error;
+    return paginate<HevyTemplate>(
+      user,
+      "/v1/exercise_templates",
+      "exercise_templates",
+      10,
+    );
+  }
 }
 
 export async function getWorkout(user: StoredUser, workoutId: string): Promise<HevyWorkout> {

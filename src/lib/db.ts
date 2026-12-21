@@ -27,6 +27,7 @@ export interface StoredCycle {
   lastWorkoutId: string | null;
   suggested1RMs: Record<string, number> | null;
   baseRoutine: RoutineDraft | null;
+  completedRoutineIds: string[];
 }
 
 const globalForDb = globalThis as unknown as { mesocycleDb?: Database.Database };
@@ -93,8 +94,16 @@ export function getDb(): Database.Database {
       at INTEGER NOT NULL
     );
   `);
+  ensureCycleColumns(db);
   globalForDb.mesocycleDb = db;
   return db;
+}
+
+function ensureCycleColumns(db: Database.Database): void {
+  const columns = db.prepare("PRAGMA table_info(cycles)").all() as Array<{ name: string }>;
+  if (!columns.some((column) => column.name === "completed_routine_ids")) {
+    db.exec("ALTER TABLE cycles ADD COLUMN completed_routine_ids TEXT");
+  }
 }
 
 function mapUser(row: Record<string, unknown>): StoredUser {
@@ -242,6 +251,9 @@ function mapCycle(row: Record<string, unknown>): StoredCycle {
     baseRoutine: row.base_routine_json
       ? (JSON.parse(String(row.base_routine_json)) as RoutineDraft)
       : null,
+    completedRoutineIds: row.completed_routine_ids
+      ? (JSON.parse(String(row.completed_routine_ids)) as string[])
+      : [],
   };
 }
 
@@ -249,8 +261,8 @@ export function saveCycle(cycle: StoredCycle): void {
   const now = Date.now();
   getDb()
     .prepare(
-      `INSERT INTO cycles (id, user_id, status, current_week, routine_id, plan_json, completed_weeks, last_workout_id, suggested_1rms, base_routine_json, created_at, updated_at)
-       VALUES (@id, @user_id, @status, @current_week, @routine_id, @plan_json, @completed_weeks, @last_workout_id, @suggested_1rms, @base_routine_json, @created_at, @updated_at)
+      `INSERT INTO cycles (id, user_id, status, current_week, routine_id, plan_json, completed_weeks, last_workout_id, suggested_1rms, base_routine_json, completed_routine_ids, created_at, updated_at)
+       VALUES (@id, @user_id, @status, @current_week, @routine_id, @plan_json, @completed_weeks, @last_workout_id, @suggested_1rms, @base_routine_json, @completed_routine_ids, @created_at, @updated_at)
        ON CONFLICT(id) DO UPDATE SET
          status=excluded.status,
          current_week=excluded.current_week,
@@ -260,6 +272,7 @@ export function saveCycle(cycle: StoredCycle): void {
          last_workout_id=excluded.last_workout_id,
          suggested_1rms=excluded.suggested_1rms,
          base_routine_json=excluded.base_routine_json,
+         completed_routine_ids=excluded.completed_routine_ids,
          updated_at=excluded.updated_at`,
     )
     .run({
@@ -273,6 +286,7 @@ export function saveCycle(cycle: StoredCycle): void {
       last_workout_id: cycle.lastWorkoutId,
       suggested_1rms: cycle.suggested1RMs ? JSON.stringify(cycle.suggested1RMs) : null,
       base_routine_json: cycle.baseRoutine ? JSON.stringify(cycle.baseRoutine) : null,
+      completed_routine_ids: JSON.stringify(cycle.completedRoutineIds ?? []),
       created_at: now,
       updated_at: now,
     });
@@ -288,12 +302,14 @@ export function getActiveCycle(userId: string): StoredCycle | null {
 }
 
 export function getCycleByRoutine(userId: string, routineId: string): StoredCycle | null {
-  const row = getDb()
-    .prepare(
-      `SELECT * FROM cycles WHERE user_id = ? AND routine_id = ? AND status = 'active' LIMIT 1`,
-    )
-    .get(userId, routineId) as Record<string, unknown> | undefined;
-  return row ? mapCycle(row) : null;
+  const cycle = getActiveCycle(userId);
+  if (!cycle || cycle.status !== "active") return null;
+  if (cycle.routineId === routineId) return cycle;
+  const layoutIds =
+    cycle.plan.routineLayout?.groups
+      .map((group) => group.routineId)
+      .filter((id): id is string => Boolean(id)) ?? [];
+  return layoutIds.includes(routineId) ? cycle : null;
 }
 
 export function rememberWebhook(workoutId: string, userId: string): boolean {

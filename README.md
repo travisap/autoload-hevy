@@ -10,8 +10,9 @@ Built for the Hevy Labs **Utility** category. AutoLoad is not affiliated with He
 - Applies a Rep Max chart (`1: 100%` … `10: 75%`) and rounds to a configurable increment (default round-up to 5 lb or 2.5 kg).
 - Wires **Prilepin's Chart** into the generator and shows in-zone / optimal / under / over volume.
 - Ships a **13-Week Phased Strength Peak** (RI 82% → 97%, deloads on weeks 4, 8, 12, Week 13 1RM test) and a **Custom Phased Block** for 4–8 week strength maintenance (default RI 80% → 92%, optional deload and 1RM test).
-- Connects with Hevy OAuth, prefills Training 1RMs from recent working sets, and keeps one rolling routine updated.
-- Advances that routine from `workout.created` webhooks, with a manual **Advance / Sync Next Week** fallback.
+- Connects with Hevy OAuth, prefills Training 1RMs from recent working sets, and matches a curated set of compound 1RM lifts across every Hevy exercise-template page.
+- Lets you keep one combined rolling routine or split lifts across workout days. Accessories stay optional and off by default.
+- Advances those routines from `workout.created` webhooks, with a manual **Advance / Sync Next Week** fallback. Accessories already on the Hevy routine are preserved.
 - Includes **Interactive Demo** so the full flow works before OAuth credentials exist.
 
 ## Local development

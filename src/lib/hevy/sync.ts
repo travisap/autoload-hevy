@@ -6,7 +6,14 @@ import {
   type StoredUser,
 } from "../db";
 import { bestTraining1RM, fromKg, kgToLb } from "../engine";
+import { matchCuratedCatalog } from "../lifts/catalog";
 import { buildRollingRoutine, type RoutineDraft } from "../routine";
+import {
+  defaultCombinedLayout,
+  groupAccessories,
+  layoutRoutineIds,
+  normalizeLayout,
+} from "../routines/grouping";
 import {
   createRoutine,
   getExerciseHistory,
@@ -63,6 +70,13 @@ function toHevyPayload(draft: RoutineDraft) {
   };
 }
 
+export function cycleRoutineIds(cycle: StoredCycle): string[] {
+  const ids = new Set<string>();
+  if (cycle.routineId) ids.add(cycle.routineId);
+  for (const id of layoutRoutineIds(cycle.plan.routineLayout)) ids.add(id);
+  return [...ids];
+}
+
 export async function syncRollingRoutine(
   user: StoredUser,
   cycle: StoredCycle,
@@ -76,34 +90,62 @@ export async function syncRollingRoutine(
   const week = cycle.plan.weeks.find((item) => item.week === cycle.currentWeek);
   if (!week) throw new Error("Current week is missing from the plan");
 
-  let base = cycle.baseRoutine;
-  if (cycle.routineId) {
-    try {
-      base = hevyRoutineToDraft(await getRoutine(user, cycle.routineId));
-    } catch {
+  const templates = await listTemplates(user).catch(() => []);
+  const layout = normalizeLayout(
+    cycle.plan.routineLayout ?? defaultCombinedLayout(cycle.plan.lifts),
+    cycle.plan.lifts.map((lift) => lift.id),
+    cycle.plan.lifts,
+  );
+  const mainTemplateIds = cycle.plan.lifts
+    .map((lift) => lift.exerciseTemplateId)
+    .filter((id): id is string => Boolean(id));
+
+  const nextGroups = [];
+  for (const group of layout.groups) {
+    let base: RoutineDraft | null = null;
+    const existingId = group.routineId ?? (layout.groups.length === 1 ? cycle.routineId : null);
+    if (existingId) {
+      try {
+        base = hevyRoutineToDraft(await getRoutine(user, existingId));
+      } catch {
+        base = layout.groups.length === 1 ? cycle.baseRoutine : null;
+      }
+    } else if (layout.groups.length === 1) {
       base = cycle.baseRoutine;
     }
+
+    const accessories = groupAccessories(group, templates, mainTemplateIds);
+    const draft = buildRollingRoutine({
+      plan: cycle.plan,
+      week,
+      unit: cycle.plan.config.rounding.unit,
+      base,
+      cycleName: group.name || "AutoLoad",
+      title: group.name || "AutoLoad",
+      liftIds: group.liftIds,
+      accessories,
+    });
+
+    let routineId = existingId;
+    if (routineId) {
+      await updateRoutine(user, routineId, toHevyPayload(draft));
+      recordRoutineUpdate(user.id);
+    } else {
+      const created = await createRoutine(user, toHevyPayload(draft));
+      routineId = created.id;
+      recordRoutineUpdate(user.id);
+    }
+    nextGroups.push({ ...group, routineId });
   }
 
-  const draft = buildRollingRoutine({
-    plan: cycle.plan,
-    week,
-    unit: cycle.plan.config.rounding.unit,
-    base,
-    cycleName: "AutoLoad",
-  });
-
-  let routineId = cycle.routineId;
-  if (routineId) {
-    await updateRoutine(user, routineId, toHevyPayload(draft));
-    recordRoutineUpdate(user.id);
-  } else {
-    const created = await createRoutine(user, toHevyPayload(draft));
-    routineId = created.id;
-    recordRoutineUpdate(user.id);
-  }
-
-  const next = { ...cycle, routineId, status: cycle.status === "draft" ? "active" : cycle.status };
+  const nextLayout = { ...layout, groups: nextGroups };
+  const next = {
+    ...cycle,
+    routineId: nextGroups[0]?.routineId ?? cycle.routineId,
+    status: cycle.status === "draft" ? "active" : cycle.status,
+    plan: { ...cycle.plan, routineLayout: nextLayout },
+    baseRoutine: cycle.baseRoutine,
+  };
   saveCycle(next);
   return next;
 }
@@ -114,19 +156,17 @@ export async function catalogForUser(user: StoredUser) {
     listTemplates(user),
   ]);
   const unit = user.weightUnit;
-  const barbell = templates.filter(
-    (template) =>
-      template.equipment === "barbell" ||
-      /squat|deadlift|bench|press|snatch|clean|jerk/i.test(template.title),
-  );
+  const matched = matchCuratedCatalog(templates);
 
   const lifts = [];
-  for (const template of barbell.slice(0, 24)) {
+  for (const item of matched) {
     let history: Awaited<ReturnType<typeof getExerciseHistory>> = [];
-    try {
-      history = await getExerciseHistory(user, template.id);
-    } catch {
-      history = [];
+    if (item.exerciseTemplateId) {
+      try {
+        history = await getExerciseHistory(user, item.exerciseTemplateId);
+      } catch {
+        history = [];
+      }
     }
     const sets = history.map((entry) => ({
       weight:
@@ -141,14 +181,19 @@ export async function catalogForUser(user: StoredUser) {
     }));
     const best = bestTraining1RM(sets);
     lifts.push({
-      id: template.id,
-      name: template.title,
-      exerciseTemplateId: template.id,
+      id: item.id,
+      name: item.name,
+      group: item.group,
+      exerciseTemplateId: item.exerciseTemplateId ?? undefined,
+      matchedTitle: item.matchedTitle,
+      unmatched: item.unmatched,
       training1RM: best ? Number(best.training1RM.toFixed(1)) : 0,
       source: best ? "history" : "manual",
-      historyNote: best
-        ? `Best recent set ${best.weight.toFixed(1)} ${unit} × ${best.reps}`
-        : "No recent 1–10 rep sets",
+      historyNote: item.unmatched
+        ? "No matching Hevy exercise found in your catalog"
+        : best
+          ? `Matched ${item.matchedTitle} · Best recent set ${best.weight.toFixed(1)} ${unit} × ${best.reps}`
+          : `Matched ${item.matchedTitle} · No recent 1–10 rep sets`,
     });
   }
 

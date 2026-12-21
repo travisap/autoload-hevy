@@ -1,4 +1,4 @@
-import { PEAK_LIFTS } from "./engine";
+import { CURATED_LIFTS, DEFAULT_SELECTED_LIFT_IDS } from "./lifts/catalog";
 import type { HistorySet, Lift } from "./engine";
 
 export interface DemoExercise {
@@ -27,14 +27,56 @@ export const DEMO_USER = {
   weightUnit: "lb" as const,
 };
 
-export const DEMO_LIFTS: Lift[] = PEAK_LIFTS.map((lift) => ({
-  ...lift,
-  exerciseTemplateId: `demo-${lift.id}`,
-  source: "demo",
-}));
+const DEMO_PEAK_1RMS: Record<string, number> = {
+  "back-squat": 295,
+  bench: 275,
+  deadlift: 405,
+  "overhead-press": 150,
+  "barbell-row": 185,
+  "front-squat": 225,
+  "weighted-pull-up": 45,
+  snatch: 135,
+  "clean-jerk": 165,
+};
+
+export const DEMO_LIFTS: Array<Lift & { group: (typeof CURATED_LIFTS)[number]["group"]; matchedTitle: string }> =
+  CURATED_LIFTS.map((lift) => ({
+    id: lift.id,
+    name: lift.name,
+    group: lift.group,
+    training1RM: DEMO_PEAK_1RMS[lift.id] ?? 0,
+    exerciseTemplateId: `demo-${lift.id}`,
+    matchedTitle: demoTitleFor(lift.id),
+    source: "demo",
+  }));
+
+function demoTitleFor(id: string): string {
+  switch (id) {
+    case "back-squat":
+      return "Squat (Barbell)";
+    case "bench":
+      return "Bench Press (Barbell)";
+    case "deadlift":
+      return "Deadlift (Barbell)";
+    case "overhead-press":
+      return "Overhead Press (Barbell)";
+    case "barbell-row":
+      return "Bent Over Row (Barbell)";
+    case "front-squat":
+      return "Front Squat (Barbell)";
+    case "weighted-pull-up":
+      return "Pull Up (Weighted)";
+    case "snatch":
+      return "Snatch";
+    case "clean-jerk":
+      return "Clean and Jerk";
+    default:
+      return id;
+  }
+}
 
 export const DEMO_HISTORY: Record<string, HistorySet[]> = {
-  squat: [
+  "back-squat": [
     { weight: 135, reps: 5, warmup: true, date: "2026-12-12" },
     { weight: 225, reps: 5, date: "2026-12-12" },
     { weight: 255, reps: 3, date: "2026-12-12" },
@@ -56,11 +98,12 @@ export const DEMO_HISTORY: Record<string, HistorySet[]> = {
     { weight: 185, reps: 5, date: "2026-12-09" },
     { weight: 205, reps: 3, date: "2026-12-09" },
   ],
-  "push-press": [
-    { weight: 115, reps: 5, date: "2026-12-08" },
-    { weight: 135, reps: 3, date: "2026-12-08" },
+  "overhead-press": [
+    { weight: 95, reps: 5, date: "2026-12-08" },
+    { weight: 115, reps: 3, date: "2026-12-08" },
   ],
-  "sg-dl": [{ weight: 205, reps: 5, date: "2026-12-07" }],
+  "barbell-row": [{ weight: 155, reps: 5, date: "2026-12-07" }],
+  "weighted-pull-up": [{ weight: 25, reps: 5, date: "2026-12-07" }],
   snatch: [
     { weight: 95, reps: 3, date: "2026-12-06" },
     { weight: 125, reps: 1, date: "2026-12-06" },
@@ -69,31 +112,27 @@ export const DEMO_HISTORY: Record<string, HistorySet[]> = {
     { weight: 135, reps: 2, date: "2026-12-06" },
     { weight: 155, reps: 1, date: "2026-12-06" },
   ],
-  "overhead-squat": [{ weight: 135, reps: 3, date: "2026-12-06" }],
 };
 
 export const DEMO_TEMPLATES: DemoExercise[] = [
-  { id: "demo-squat", title: "Squat (Barbell)", liftId: "squat" },
-  { id: "demo-deadlift", title: "Deadlift (Barbell)", liftId: "deadlift" },
-  { id: "demo-bench", title: "Bench Press (Barbell)", liftId: "bench" },
-  { id: "demo-front-squat", title: "Front Squat (Barbell)", liftId: "front-squat" },
-  { id: "demo-push-press", title: "Push Press (Barbell)", liftId: "push-press" },
-  { id: "demo-sg-dl", title: "Snatch Grip Deadlift", liftId: "sg-dl" },
-  { id: "demo-snatch", title: "Snatch", liftId: "snatch" },
-  { id: "demo-clean-jerk", title: "Clean and Jerk", liftId: "clean-jerk" },
-  { id: "demo-overhead-squat", title: "Overhead Squat", liftId: "overhead-squat" },
+  ...DEMO_LIFTS.map((lift) => ({
+    id: lift.exerciseTemplateId as string,
+    title: lift.matchedTitle,
+    liftId: lift.id,
+  })),
   { id: "demo-pullup", title: "Pull Up", accessory: true },
-  { id: "demo-row", title: "Bent Over Row (Barbell)", accessory: true },
   { id: "demo-plank", title: "Plank", accessory: true },
+  { id: "demo-curl", title: "Bicep Curl (Barbell)", accessory: true },
+  { id: "demo-lunge", title: "Lunge (Dumbbell)", accessory: true },
 ];
 
 export const DEMO_BASE_ROUTINE: DemoRoutine = {
   id: "demo-routine-strength",
   title: "Sunday Strength",
-  notes: "Main lifts plus accessories.",
+  notes: "Main lifts plus accessories added in Hevy.",
   exercises: [
     {
-      exerciseTemplateId: "demo-squat",
+      exerciseTemplateId: "demo-back-squat",
       title: "Squat (Barbell)",
       restSeconds: 180,
       notes: "",
@@ -149,4 +188,4 @@ export const DEMO_BASE_ROUTINE: DemoRoutine = {
   ],
 };
 
-export const DEFAULT_DEMO_LIFT_IDS = ["squat", "bench", "deadlift"];
+export const DEFAULT_DEMO_LIFT_IDS = DEFAULT_SELECTED_LIFT_IDS;

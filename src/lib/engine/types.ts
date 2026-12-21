@@ -73,6 +73,7 @@ export interface MesocyclePlan {
   config: CycleConfig;
   lifts: Lift[];
   weeks: WeekResult[];
+  routineLayout?: import("../routines/grouping").RoutineLayout;
 }
 
 export interface HistorySet {

@@ -3,8 +3,16 @@
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { BrandMark } from "./BrandMark";
+import { LiftPicker, type PickerLift } from "./LiftPicker";
 import { PrilepinBadge } from "./PrilepinBadge";
 import { RoutineCard } from "./RoutineCard";
+import { RoutinePlanner, type CatalogTemplateOption } from "./RoutinePlanner";
+import {
+  StepNav,
+  nextSetupStep,
+  previousSetupStep,
+  type StudioStep,
+} from "./StepNav";
 import {
   DEFAULT_CUSTOM_CONFIG,
   DEFAULT_ROUNDING_KG,
@@ -15,7 +23,6 @@ import {
   formatPct,
   formatWeight,
   generatePlan,
-  toHevyKg,
   updateWeekPlan,
   type CycleConfig,
   type DeloadPlacement,
@@ -26,38 +33,50 @@ import {
 } from "@/lib/engine";
 import {
   DEFAULT_DEMO_LIFT_IDS,
-  DEMO_BASE_ROUTINE,
   DEMO_HISTORY,
   DEMO_LIFTS,
+  DEMO_TEMPLATES,
 } from "@/lib/demo-data";
+import { CURATED_LIFTS, DEFAULT_SELECTED_LIFT_IDS } from "@/lib/lifts/catalog";
 import { buildRollingRoutine, type RoutineDraft } from "@/lib/routine";
+import {
+  defaultCombinedLayout,
+  groupAccessories,
+  normalizeLayout,
+  type RoutineLayout,
+} from "@/lib/routines/grouping";
 
-type Step = "lifts" | "cycle" | "preview" | "active" | "complete";
+type Step = StudioStep;
 
 interface StudioProps {
   mode: "demo" | "live";
 }
 
-interface CatalogLift extends Lift {
+interface CatalogLift extends PickerLift, Lift {
   selected?: boolean;
 }
 
-const STORAGE_KEY = "autoload-demo-v1";
+const STORAGE_KEY = "autoload-demo-v2";
 
 export function CycleStudio({ mode }: StudioProps) {
   const [step, setStep] = useState<Step>("lifts");
   const [lifts, setLifts] = useState<CatalogLift[]>([]);
   const [selected, setSelected] = useState<string[]>(DEFAULT_DEMO_LIFT_IDS);
+  const [query, setQuery] = useState("");
   const [config, setConfig] = useState<CycleConfig>({
     ...PEAK_13_CONFIG,
     rounding: DEFAULT_ROUNDING_LB,
   });
   const [plan, setPlan] = useState<MesocyclePlan | null>(null);
+  const [layout, setLayout] = useState<RoutineLayout>(
+    defaultCombinedLayout(DEFAULT_DEMO_LIFT_IDS),
+  );
   const [currentWeek, setCurrentWeek] = useState(1);
   const [completed, setCompleted] = useState<number[]>([]);
-  const [routine, setRoutine] = useState<RoutineDraft | null>(null);
-  const [routines, setRoutines] = useState<Array<{ id: string; title: string }>>([]);
-  const [routineId, setRoutineId] = useState<string>("");
+  const [routinesPreview, setRoutinesPreview] = useState<RoutineDraft[]>([]);
+  const [templates, setTemplates] = useState<CatalogTemplateOption[]>(
+    DEMO_TEMPLATES.map((item) => ({ id: item.id, title: item.title })),
+  );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [flash, setFlash] = useState<string | null>(null);
@@ -75,6 +94,7 @@ export function CycleStudio({ mode }: StudioProps) {
             lifts: CatalogLift[];
             config: CycleConfig;
             plan: MesocyclePlan | null;
+            layout: RoutineLayout;
             currentWeek: number;
             completed: number[];
             suggested: Record<string, number>;
@@ -84,6 +104,7 @@ export function CycleStudio({ mode }: StudioProps) {
           setLifts(parsed.lifts);
           setConfig(parsed.config);
           setPlan(parsed.plan);
+          setLayout(parsed.layout ?? defaultCombinedLayout(parsed.selected));
           setCurrentWeek(parsed.currentWeek);
           setCompleted(parsed.completed);
           setSuggested(parsed.suggested ?? {});
@@ -110,16 +131,24 @@ export function CycleStudio({ mode }: StudioProps) {
           rounding: nextUnit === "kg" ? DEFAULT_ROUNDING_KG : DEFAULT_ROUNDING_LB,
         }));
         if (catalog.error) throw new Error(catalog.error);
-        setRoutines(catalog.routines ?? []);
-        setRoutineId(catalog.routines?.[0]?.id ?? "");
-        const catalogLifts: CatalogLift[] = (catalog.lifts ?? []).map((lift: Lift) => ({
+        setTemplates(catalog.templates ?? []);
+        const catalogLifts: CatalogLift[] = (catalog.lifts ?? []).map((lift: CatalogLift) => ({
           ...lift,
+          group: lift.group ?? CURATED_LIFTS.find((item) => item.id === lift.id)?.group ?? "secondary",
           training1RM: lift.training1RM || 0,
         }));
         setLifts(catalogLifts);
-        setSelected(catalogLifts.slice(0, 3).map((lift) => lift.id));
+        const defaults = DEFAULT_SELECTED_LIFT_IDS.filter((id) =>
+          catalogLifts.some((lift) => lift.id === id && !lift.unmatched),
+        );
+        setSelected(defaults.length > 0 ? defaults : catalogLifts.filter((lift) => !lift.unmatched).slice(0, 1).map((lift) => lift.id));
+        setLayout(defaultCombinedLayout(defaults.length > 0 ? defaults : []));
         if (me.cycle?.plan) {
           setPlan(me.cycle.plan);
+          setLayout(
+            me.cycle.plan.routineLayout ??
+              defaultCombinedLayout(me.cycle.plan.lifts.map((lift: Lift) => lift.id)),
+          );
           setCurrentWeek(me.cycle.currentWeek);
           setCompleted(me.cycle.completedWeeks ?? []);
           setSuggested(me.cycle.suggested1RMs ?? {});
@@ -131,6 +160,10 @@ export function CycleStudio({ mode }: StudioProps) {
   }, [mode]);
 
   useEffect(() => {
+    setLayout((prev) => normalizeLayout(prev, selected, lifts));
+  }, [selected, lifts]);
+
+  useEffect(() => {
     if (mode !== "demo" || lifts.length === 0) return;
     localStorage.setItem(
       STORAGE_KEY,
@@ -140,39 +173,58 @@ export function CycleStudio({ mode }: StudioProps) {
         lifts,
         config,
         plan,
+        layout,
         currentWeek,
         completed,
         suggested,
       }),
     );
-  }, [mode, step, selected, lifts, config, plan, currentWeek, completed, suggested]);
+  }, [mode, step, selected, lifts, config, plan, layout, currentWeek, completed, suggested]);
 
   const chosenLifts = useMemo(
-    () => lifts.filter((lift) => selected.includes(lift.id) && lift.training1RM > 0),
-    [lifts, selected],
+    () =>
+      lifts.filter(
+        (lift) =>
+          selected.includes(lift.id) &&
+          lift.training1RM > 0 &&
+          (mode === "demo" || Boolean(lift.exerciseTemplateId)),
+      ),
+    [lifts, selected, mode],
   );
 
   const week = plan?.weeks.find((item) => item.week === currentWeek) ?? plan?.weeks[0];
 
   useEffect(() => {
     if (!plan || !week) return;
-    const base = mode === "demo" ? demoBaseDraft() : null;
-    setRoutine(
-      buildRollingRoutine({
-        plan,
-        week,
-        unit: plan.config.rounding.unit,
-        base,
-      }),
+    const nextLayout = normalizeLayout(
+      plan.routineLayout ?? layout,
+      plan.lifts.map((lift) => lift.id),
+      plan.lifts,
     );
-  }, [plan, week, mode]);
+    const mainTemplateIds = plan.lifts
+      .map((lift) => lift.exerciseTemplateId)
+      .filter((id): id is string => Boolean(id));
+    setRoutinesPreview(
+      nextLayout.groups.map((group) =>
+        buildRollingRoutine({
+          plan,
+          week,
+          unit: plan.config.rounding.unit,
+          cycleName: group.name || "AutoLoad",
+          title: group.name || "AutoLoad",
+          liftIds: group.liftIds,
+          accessories: groupAccessories(group, templates, mainTemplateIds),
+        }),
+      ),
+    );
+  }, [plan, week, layout, templates]);
 
   function prefillDemoLifts(fromHistory: boolean): CatalogLift[] {
     return DEMO_LIFTS.map((lift) => {
       const best = bestTraining1RM(DEMO_HISTORY[lift.id] ?? []);
       const historyNote = best
-        ? `History estimate ${best.training1RM.toFixed(0)} lb from ${best.weight} × ${best.reps}`
-        : "No recent 1–10 rep sets";
+        ? `Matched ${lift.matchedTitle} · History estimate ${best.training1RM.toFixed(0)} lb from ${best.weight} × ${best.reps}`
+        : `Matched ${lift.matchedTitle} · No recent 1–10 rep sets`;
       if (fromHistory && best) {
         return {
           ...lift,
@@ -188,33 +240,44 @@ export function CycleStudio({ mode }: StudioProps) {
     });
   }
 
-  function demoBaseDraft(): RoutineDraft {
-    return {
-      id: DEMO_BASE_ROUTINE.id,
-      title: DEMO_BASE_ROUTINE.title,
-      notes: DEMO_BASE_ROUTINE.notes,
-      exercises: DEMO_BASE_ROUTINE.exercises.map((exercise) => ({
-        exercise_template_id: exercise.exerciseTemplateId,
-        title: exercise.title,
-        rest_seconds: exercise.restSeconds,
-        notes: exercise.notes,
-        sets: exercise.sets.map((set) => ({
-          type: set.type,
-          weight_kg: set.weight == null ? null : toHevyKg(set.weight, "lb"),
-          reps: set.reps,
-        })),
-      })),
+  function rebuild(nextConfig = config, nextLifts = chosenLifts, nextLayout = layout) {
+    const normalized = normalizeLayout(
+      nextLayout,
+      nextLifts.map((lift) => lift.id),
+      nextLifts,
+    );
+    const next = {
+      ...generatePlan(nextConfig, nextLifts),
+      routineLayout: normalized,
     };
-  }
-
-  function rebuild(nextConfig = config, nextLifts = chosenLifts) {
-    const next = generatePlan(nextConfig, nextLifts);
+    setLayout(normalized);
     setPlan(next);
     return next;
   }
 
+  const unlocked = useMemo(() => {
+    const steps: Step[] = ["lifts"];
+    if (chosenLifts.length > 0) steps.push("cycle", "routines");
+    if (plan || chosenLifts.length > 0) steps.push("preview");
+    if (step === "active" || step === "complete" || completed.length > 0) {
+      steps.push("active");
+    }
+    if (step === "complete") steps.push("complete");
+    return steps;
+  }, [chosenLifts.length, plan, step, completed.length]);
+
+  function goTo(next: Step) {
+    if (next === "preview" || next === "routines" || next === "cycle") {
+      if (chosenLifts.length === 0) return;
+      if (next === "preview") rebuild();
+    }
+    if (next === "active" && step !== "active" && step !== "complete") return;
+    setStep(next);
+  }
+
   async function startCycle() {
-    if (!plan) return;
+    const nextPlan = plan ?? rebuild();
+    if (!nextPlan) return;
     setBusy(true);
     setError(null);
     try {
@@ -222,10 +285,12 @@ export function CycleStudio({ mode }: StudioProps) {
         const res = await fetch("/api/cycles", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ plan, routineId: routineId || null }),
+          body: JSON.stringify({ plan: nextPlan, routineLayout: nextPlan.routineLayout }),
         });
         const data = await res.json();
         if (!res.ok) throw new Error(data.error || "Could not start cycle");
+        setPlan(data.cycle.plan);
+        setLayout(data.cycle.plan.routineLayout ?? layout);
         setCurrentWeek(data.cycle.currentWeek);
         setCompleted([]);
       } else {
@@ -297,7 +362,10 @@ export function CycleStudio({ mode }: StudioProps) {
       ...lift,
       training1RM: suggested[lift.id] ?? lift.training1RM,
     }));
-    const nextPlan = generatePlan(plan.config, nextLifts);
+    const nextPlan = {
+      ...generatePlan(plan.config, nextLifts),
+      routineLayout: plan.routineLayout ?? layout,
+    };
     setLifts((prev) =>
       prev.map((lift) => {
         const updated = nextLifts.find((item) => item.id === lift.id);
@@ -333,14 +401,20 @@ export function CycleStudio({ mode }: StudioProps) {
     localStorage.removeItem(STORAGE_KEY);
     setLifts(prefillDemoLifts(true));
     setSelected(DEFAULT_DEMO_LIFT_IDS);
+    setLayout(defaultCombinedLayout(DEFAULT_DEMO_LIFT_IDS));
     setConfig({ ...PEAK_13_CONFIG });
     setPlan(null);
+    setQuery("");
     setCurrentWeek(1);
     setCompleted([]);
     setSuggested({});
     setStep("lifts");
     setFlash(null);
   }
+
+  const backStep = previousSetupStep(step);
+  const forwardStep = nextSetupStep(step);
+  const setupActive = step === "lifts" || step === "cycle" || step === "routines" || step === "preview";
 
   return (
     <div className="mx-auto min-h-screen w-full max-w-5xl px-4 pb-40 pt-5">
@@ -360,7 +434,7 @@ export function CycleStudio({ mode }: StudioProps) {
         </div>
       </header>
 
-      <StepPills step={step} />
+      <StepNav step={step} unlocked={unlocked} onSelect={goTo} />
 
       {error ? (
         <div className="mb-4 rounded-2xl bg-[rgba(255,107,122,0.12)] px-4 py-3 text-sm text-[var(--rose)]">
@@ -394,61 +468,27 @@ export function CycleStudio({ mode }: StudioProps) {
               Use demo peak Training 1RMs
             </button>
           ) : null}
-          <div className="grid gap-3">
-            {lifts.map((lift) => {
-              const on = selected.includes(lift.id);
-              return (
-                <div key={lift.id} className={`card p-4 ${on ? "border-[var(--blue)]" : ""}`}>
-                  <div className="flex items-start justify-between gap-3">
-                    <label className="flex items-center gap-3">
-                      <input
-                        className="h-5 w-5 accent-[var(--blue)]"
-                        type="checkbox"
-                        checked={on}
-                        onChange={() =>
-                          setSelected((prev) =>
-                            prev.includes(lift.id)
-                              ? prev.filter((id) => id !== lift.id)
-                              : [...prev, lift.id],
-                          )
-                        }
-                      />
-                      <span>
-                        <span className="block font-semibold">{lift.name}</span>
-                        <span className="text-xs text-[var(--muted)]">
-                          {lift.historyNote ?? "Manual Training 1RM"}
-                        </span>
-                      </span>
-                    </label>
-                    <div className="w-28">
-                      <input
-                        className="field text-right"
-                        type="number"
-                        inputMode="decimal"
-                        value={lift.training1RM || ""}
-                        onChange={(event) =>
-                          setLifts((prev) =>
-                            prev.map((item) =>
-                              item.id === lift.id
-                                ? {
-                                    ...item,
-                                    training1RM: Number(event.target.value),
-                                    source: "manual",
-                                  }
-                                : item,
-                            ),
-                          )
-                        }
-                      />
-                      <p className="mt-1 text-right text-[10px] uppercase tracking-wider text-[var(--muted)]">
-                        {unit} 1RM
-                      </p>
-                    </div>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
+          <LiftPicker
+            lifts={lifts}
+            selected={selected}
+            unit={unit}
+            query={query}
+            onQuery={setQuery}
+            onToggle={(id) =>
+              setSelected((prev) =>
+                prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id],
+              )
+            }
+            onTraining1RM={(id, value) =>
+              setLifts((prev) =>
+                prev.map((item) =>
+                  item.id === id
+                    ? { ...item, training1RM: value, source: "manual" }
+                    : item,
+                ),
+              )
+            }
+          />
         </section>
       ) : null}
 
@@ -611,27 +651,26 @@ export function CycleStudio({ mode }: StudioProps) {
               </select>
             </Field>
           </div>
+        </section>
+      ) : null}
 
-          {mode === "live" ? (
-            <Field label="Rolling Hevy routine">
-              <select
-                className="field"
-                value={routineId}
-                onChange={(e) => setRoutineId(e.target.value)}
-              >
-                <option value="">Create a new rolling routine</option>
-                {routines.map((item) => (
-                  <option key={item.id} value={item.id}>
-                    Update {item.title}
-                  </option>
-                ))}
-              </select>
-            </Field>
-          ) : (
-            <p className="text-sm text-[var(--muted)]">
-              Demo links the sample Sunday Strength routine. Accessories stay untouched.
-            </p>
-          )}
+      {step === "routines" ? (
+        <section className="space-y-4">
+          <h1 className="display text-4xl">Group lifts into routines</h1>
+          <p className="text-sm leading-6 text-[var(--muted)]">
+            Keep one combined AutoLoad routine, or split lifts across workout days.
+            Accessories are optional and stay off unless you add them.
+          </p>
+          <RoutinePlanner
+            lifts={chosenLifts}
+            layout={normalizeLayout(
+              layout,
+              chosenLifts.map((lift) => lift.id),
+              chosenLifts,
+            )}
+            templates={templates}
+            onChange={setLayout}
+          />
         </section>
       ) : null}
 
@@ -641,6 +680,13 @@ export function CycleStudio({ mode }: StudioProps) {
           <p className="text-sm text-[var(--muted)]">
             Edit sets, reps, or RI. Weights and Prilepin zones recompute instantly.
           </p>
+          {routinesPreview.map((routine) => (
+            <RoutineCard
+              key={`preview-${routine.title}-${routine.exercises.map((item) => item.exercise_template_id).join("-")}`}
+              routine={routine}
+              unit={plan.config.rounding.unit}
+            />
+          ))}
           <div className="space-y-3">
             {plan.weeks.map((item) => (
               <div key={item.week} className="card p-4">
@@ -725,9 +771,6 @@ export function CycleStudio({ mode }: StudioProps) {
               </div>
             ))}
           </div>
-          {routine ? (
-            <RoutineCard routine={routine} unit={plan.config.rounding.unit} />
-          ) : null}
         </section>
       ) : null}
 
@@ -769,13 +812,14 @@ export function CycleStudio({ mode }: StudioProps) {
               </div>
             ))}
           </div>
-          {routine ? (
+          {routinesPreview.map((routine) => (
             <RoutineCard
+              key={routine.title + routine.exercises.map((item) => item.exercise_template_id).join("-")}
               routine={routine}
               unit={plan.config.rounding.unit}
               liveLabel={mode === "demo" ? "Simulated Hevy routine" : "Live rolling routine"}
             />
-          ) : null}
+          ))}
           <div className="flex gap-2 overflow-x-auto pb-1">
             {plan.weeks.map((item) => (
               <span
@@ -827,94 +871,96 @@ export function CycleStudio({ mode }: StudioProps) {
       ) : null}
 
       <div className="safe-bottom fixed inset-x-0 bottom-0 border-t border-[var(--line)] bg-[rgba(11,15,23,0.92)] px-4 py-3 backdrop-blur">
-        <div className="mx-auto flex max-w-5xl flex-col gap-2 sm:flex-row">
-          {step !== "lifts" && step !== "active" && step !== "complete" ? (
+        <div className="mx-auto flex max-w-5xl items-center gap-2">
+          {setupActive ? (
             <button
-              className="btn btn-ghost flex-1"
-              onClick={() =>
-                setStep(step === "preview" ? "cycle" : step === "cycle" ? "lifts" : "lifts")
-              }
+              className="btn btn-ghost min-w-14 px-4"
+              disabled={!backStep}
+              onClick={() => backStep && goTo(backStep)}
+              aria-label="Back"
             >
-              Back
+              ←
             </button>
           ) : null}
-          {step === "lifts" ? (
-            <button
-              className="btn btn-primary flex-1"
-              disabled={chosenLifts.length === 0}
-              onClick={() => setStep("cycle")}
-            >
-              Continue
-            </button>
-          ) : null}
-          {step === "cycle" ? (
-            <button
-              className="btn btn-primary flex-1"
-              onClick={() => {
-                rebuild();
-                setStep("preview");
-              }}
-            >
-              Preview grid
-            </button>
-          ) : null}
-          {step === "preview" ? (
-            <button className="btn btn-primary flex-1" disabled={busy} onClick={startCycle}>
-              Start rolling routine
-            </button>
-          ) : null}
-          {step === "active" ? (
-            <>
-              {mode === "demo" ? (
-                <button
-                  className="btn btn-primary flex-[1.4]"
-                  disabled={busy}
-                  onClick={() => advance(true)}
-                >
-                  Simulate Completed Workout
-                </button>
-              ) : null}
+          <div className="flex min-w-0 flex-1 flex-col gap-2 sm:flex-row">
+            {step === "lifts" ? (
               <button
-                className="btn btn-soft flex-1"
-                disabled={busy}
-                onClick={() => advance(false)}
+                className="btn btn-primary flex-1"
+                disabled={chosenLifts.length === 0}
+                onClick={() => goTo("cycle")}
               >
-                Advance / Sync Next Week
+                Continue
               </button>
-            </>
-          ) : null}
-          {step === "complete" ? (
-            <button className="btn btn-primary flex-1" disabled={busy} onClick={launchNext}>
-              Launch next block
+            ) : null}
+            {step === "cycle" ? (
+              <button
+                className="btn btn-primary flex-1"
+                onClick={() => {
+                  rebuild();
+                  setStep("routines");
+                }}
+              >
+                Choose routines
+              </button>
+            ) : null}
+            {step === "routines" ? (
+              <button
+                className="btn btn-primary flex-1"
+                onClick={() => {
+                  rebuild();
+                  setStep("preview");
+                }}
+              >
+                Preview grid
+              </button>
+            ) : null}
+            {step === "preview" ? (
+              <button className="btn btn-primary flex-1" disabled={busy} onClick={startCycle}>
+                Start rolling routine
+              </button>
+            ) : null}
+            {step === "active" ? (
+              <>
+                {mode === "demo" ? (
+                  <button
+                    className="btn btn-primary flex-[1.4]"
+                    disabled={busy}
+                    onClick={() => advance(true)}
+                  >
+                    Simulate Completed Workout
+                  </button>
+                ) : null}
+                <button
+                  className="btn btn-soft flex-1"
+                  disabled={busy}
+                  onClick={() => advance(false)}
+                >
+                  Advance / Sync Next Week
+                </button>
+              </>
+            ) : null}
+            {step === "complete" ? (
+              <button className="btn btn-primary flex-1" disabled={busy} onClick={launchNext}>
+                Launch next block
+              </button>
+            ) : null}
+          </div>
+          {setupActive ? (
+            <button
+              className="btn btn-ghost min-w-14 px-4"
+              disabled={!forwardStep || chosenLifts.length === 0}
+              onClick={() => {
+                if (!forwardStep) return;
+                if (forwardStep === "preview" || step === "cycle" || step === "routines") rebuild();
+                goTo(forwardStep);
+              }}
+              aria-label="Next"
+            >
+              →
             </button>
           ) : null}
         </div>
       </div>
-    </div>
-  );
-}
-
-function StepPills({ step }: { step: Step }) {
-  const items: Array<[Step, string]> = [
-    ["lifts", "Lifts"],
-    ["cycle", "Cycle"],
-    ["preview", "Grid"],
-    ["active", "Train"],
-  ];
-  return (
-    <div className="mb-5 flex gap-2 overflow-x-auto">
-      {items.map(([id, label]) => (
-        <span
-          key={id}
-          className={`chip ${
-            step === id || (step === "complete" && id === "active")
-              ? "bg-[var(--blue)] text-[var(--blue-ink)]"
-              : "bg-[var(--bg-soft)] text-[var(--muted)]"
-          }`}
-        >
-          {label}
-        </span>
-      ))}
     </div>
   );
 }

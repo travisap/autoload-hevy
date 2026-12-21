@@ -18,7 +18,10 @@ export async function POST(request: Request) {
     training1RM: previous.suggested1RMs?.[lift.id] ?? lift.training1RM,
   }));
   const config = body.config ?? previous.plan.config;
-  const plan = generatePlan(config, lifts);
+  const plan = {
+    ...generatePlan(config, lifts),
+    routineLayout: previous.plan.routineLayout,
+  };
   try {
     const cycle = await startCycle({
       user,

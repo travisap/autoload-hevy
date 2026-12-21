@@ -110,6 +110,16 @@ select {
   font-variant-numeric: tabular-nums;
 }
 
+.field[type="number"] {
+  appearance: textfield;
+}
+
+.field[type="number"]::-webkit-outer-spin-button,
+.field[type="number"]::-webkit-inner-spin-button {
+  appearance: none;
+  margin: 0;
+}
+
 .chip {
   display: inline-flex;
   align-items: center;

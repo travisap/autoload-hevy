@@ -73,7 +73,10 @@ export function updateWeekPlan(
       test: patch.test ?? week.test,
     };
   });
-  return materializePlan(weeks, plan.lifts, plan.config.rounding, plan.config);
+  return {
+    ...materializePlan(weeks, plan.lifts, plan.config.rounding, plan.config),
+    routineLayout: plan.routineLayout,
+  };
 }
 
 export function applyPrilepinRecommendation(

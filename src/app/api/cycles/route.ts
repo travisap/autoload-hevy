@@ -19,6 +19,7 @@ export async function POST(request: Request) {
   const body = (await request.json()) as {
     plan: MesocyclePlan;
     routineId?: string | null;
+    routineLayout?: MesocyclePlan["routineLayout"];
   };
   if (!body.plan?.weeks?.length || !body.plan.lifts?.length) {
     return NextResponse.json({ error: "Plan is required" }, { status: 400 });
@@ -30,10 +31,15 @@ export async function POST(request: Request) {
     baseRoutine = hevyRoutineToDraft(routine);
   }
 
+  const plan = {
+    ...body.plan,
+    routineLayout: body.routineLayout ?? body.plan.routineLayout,
+  };
+
   try {
     const cycle = await startCycle({
       user,
-      plan: body.plan,
+      plan,
       routineId: body.routineId,
       baseRoutine,
     });
