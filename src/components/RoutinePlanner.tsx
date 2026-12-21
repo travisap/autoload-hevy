@@ -1,10 +1,12 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import type { Lift } from "@/lib/engine";
 import {
   defaultCombinedLayout,
   defaultSplitLayout,
+  matchSuggestedAccessories,
+  suggestedAccessoriesForLifts,
   type AccessoryPick,
   type RoutineLayout,
 } from "@/lib/routines/grouping";
@@ -31,10 +33,6 @@ export function RoutinePlanner({
     layout.mode === "combined"
       ? { name: layout.groups[0]?.name ?? "", customized: Boolean(layout.groups[0]?.nameCustomized) }
       : null,
-  );
-  const mainIds = useMemo(
-    () => new Set(lifts.map((lift) => lift.exerciseTemplateId).filter(Boolean) as string[]),
-    [lifts],
   );
 
   function setMode(mode: RoutineLayout["mode"]) {
@@ -161,8 +159,19 @@ export function RoutinePlanner({
       {layout.groups.map((group) => {
         const query = queries[group.id] ?? "";
         const accessoryOpen = Boolean(openAccessories[group.id]);
+        const groupMainIds = new Set(
+          group.liftIds
+            .map((id) => lifts.find((lift) => lift.id === id)?.exerciseTemplateId)
+            .filter((id): id is string => Boolean(id)),
+        );
+        const suggested = matchSuggestedAccessories(
+          templates,
+          new Set(groupMainIds),
+          group.liftIds,
+        );
+        const suggestedFallback = suggestedAccessoriesForLifts(group.liftIds);
         const matches = templates
-          .filter((template) => !mainIds.has(template.id))
+          .filter((template) => !groupMainIds.has(template.id))
           .filter((template) => template.title.toLowerCase().includes(query.toLowerCase()))
           .slice(0, 12);
         return (
@@ -198,7 +207,14 @@ export function RoutinePlanner({
             >
               {accessoryOpen ? "Hide accessories" : "+ Add accessories (optional)"}
             </button>
-            {group.accessories.length > 0 ? (
+            {group.includeSuggestedAccessories ? (
+              <p className="text-xs text-[var(--muted)]">
+                Suggested accessories will be added to this routine.
+                {group.accessories.length > 0
+                  ? ` Also added: ${group.accessories.map((item) => item.title).join(", ")}.`
+                  : ""}
+              </p>
+            ) : group.accessories.length > 0 ? (
               <p className="text-xs text-[var(--muted)]">
                 Added: {group.accessories.map((item) => item.title).join(", ")}
               </p>
@@ -217,6 +233,22 @@ export function RoutinePlanner({
                   />
                   Include suggested accessories
                 </label>
+                <div className="rounded-2xl bg-[var(--bg-soft)] p-3">
+                  <p className="text-xs uppercase tracking-[0.14em] text-[var(--muted)]">
+                    Suggested for this routine
+                  </p>
+                  <ol className="mt-2 list-decimal space-y-1 pl-5 text-sm">
+                    {(suggested.length > 0
+                      ? suggested.map((item) => item.title)
+                      : suggestedFallback.map((item) => item.title)
+                    ).map((title) => (
+                      <li key={title}>{title}</li>
+                    ))}
+                  </ol>
+                  <p className="mt-2 text-xs text-[var(--muted)]">
+                    These stay off until you turn on suggested accessories.
+                  </p>
+                </div>
                 <input
                   className="field"
                   type="search"

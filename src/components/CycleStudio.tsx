@@ -201,12 +201,13 @@ export function CycleStudio({ mode }: StudioProps) {
       plan.lifts.map((lift) => lift.id),
       plan.lifts,
     );
-    const mainTemplateIds = plan.lifts
-      .map((lift) => lift.exerciseTemplateId)
-      .filter((id): id is string => Boolean(id));
     setRoutinesPreview(
-      nextLayout.groups.map((group) =>
-        buildRollingRoutine({
+      nextLayout.groups.map((group) => {
+        const mainTemplateIds = plan.lifts
+          .filter((lift) => group.liftIds.includes(lift.id))
+          .map((lift) => lift.exerciseTemplateId)
+          .filter((id): id is string => Boolean(id));
+        return buildRollingRoutine({
           plan,
           week,
           unit: plan.config.rounding.unit,
@@ -214,8 +215,8 @@ export function CycleStudio({ mode }: StudioProps) {
           title: group.name || "AutoLoad",
           liftIds: group.liftIds,
           accessories: groupAccessories(group, templates, mainTemplateIds),
-        }),
-      ),
+        });
+      }),
     );
   }, [plan, week, layout, templates]);
 

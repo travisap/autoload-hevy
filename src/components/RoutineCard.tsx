@@ -42,8 +42,11 @@ export function RoutineCard({
                     className="tabular rounded-lg bg-[var(--bg-soft)] px-2 py-1 text-xs text-[var(--muted)]"
                   >
                     {set.type === "warmup" ? "WU " : ""}
-                    {weight != null ? `${weight} ${unit}` : "BW"}
-                    {set.reps != null ? ` × ${set.reps}` : ""}
+                    {weight != null
+                      ? `${weight} ${unit}${set.reps != null ? ` × ${set.reps}` : ""}`
+                      : set.reps != null
+                        ? `× ${set.reps}`
+                        : "BW"}
                   </span>
                 );
               })}

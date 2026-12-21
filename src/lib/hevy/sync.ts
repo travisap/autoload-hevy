@@ -96,9 +96,6 @@ export async function syncRollingRoutine(
     cycle.plan.lifts.map((lift) => lift.id),
     cycle.plan.lifts,
   );
-  const mainTemplateIds = cycle.plan.lifts
-    .map((lift) => lift.exerciseTemplateId)
-    .filter((id): id is string => Boolean(id));
 
   const nextGroups = [];
   for (const group of layout.groups) {
@@ -114,6 +111,10 @@ export async function syncRollingRoutine(
       base = cycle.baseRoutine;
     }
 
+    const mainTemplateIds = cycle.plan.lifts
+      .filter((lift) => group.liftIds.includes(lift.id))
+      .map((lift) => lift.exerciseTemplateId)
+      .filter((id): id is string => Boolean(id));
     const accessories = groupAccessories(group, templates, mainTemplateIds);
     const draft = buildRollingRoutine({
       plan: cycle.plan,
