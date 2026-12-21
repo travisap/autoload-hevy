@@ -1,0 +1,126 @@
+@import "tailwindcss";
+
+:root {
+  --bg: #0b0f17;
+  --bg-elev: #111827;
+  --bg-soft: #1f2937;
+  --line: #2a3648;
+  --text: #f8fafc;
+  --muted: #94a3b8;
+  --blue: #3b82f6;
+  --blue-strong: #2563eb;
+  --blue-ink: #f8fbff;
+  --green: #34d399;
+  --amber: #fbbf24;
+  --rose: #fb7185;
+  --sky: #7dd3fc;
+}
+
+@theme inline {
+  --color-background: var(--bg);
+  --color-foreground: var(--text);
+  --font-sans: var(--font-outfit);
+  --font-display: var(--font-barlow);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  min-height: 100%;
+  background: var(--bg);
+  color: var(--text);
+}
+
+body {
+  font-family: var(--font-outfit), system-ui, sans-serif;
+  background-image:
+    radial-gradient(1100px 480px at 8% -12%, rgba(59, 130, 246, 0.16), transparent 55%),
+    radial-gradient(800px 360px at 100% 0%, rgba(37, 99, 235, 0.1), transparent 50%);
+}
+
+button,
+input,
+select {
+  font: inherit;
+}
+
+.display {
+  font-family: var(--font-barlow), sans-serif;
+  letter-spacing: 0.02em;
+}
+
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+.card {
+  background: color-mix(in srgb, var(--bg-elev) 94%, white 3%);
+  border: 1px solid var(--line);
+  border-radius: 1.25rem;
+}
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  min-height: 3rem;
+  padding: 0.75rem 1.15rem;
+  border-radius: 999px;
+  font-weight: 650;
+  transition: transform 0.15s ease, background 0.15s ease, opacity 0.15s ease;
+}
+
+.btn:active {
+  transform: scale(0.98);
+}
+
+.btn-primary {
+  background: var(--blue);
+  color: var(--blue-ink);
+}
+
+.btn-primary:hover {
+  background: var(--blue-strong);
+}
+
+.btn-ghost {
+  background: transparent;
+  color: var(--text);
+  border: 1px solid var(--line);
+}
+
+.btn-soft {
+  background: var(--bg-soft);
+  color: var(--text);
+  border: 1px solid var(--line);
+}
+
+.field {
+  width: 100%;
+  min-height: 2.85rem;
+  border-radius: 0.9rem;
+  border: 1px solid var(--line);
+  background: #0b1220;
+  color: var(--text);
+  padding: 0.65rem 0.85rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  border-radius: 999px;
+  padding: 0.28rem 0.7rem;
+  font-size: 0.75rem;
+  font-weight: 650;
+  letter-spacing: 0.02em;
+}
+
+.safe-bottom {
+  padding-bottom: calc(1.25rem + env(safe-area-inset-bottom));
+}
